@@ -33,6 +33,12 @@ jobs:
       - name: Build release
         run: nix build .#default --print-build-logs
 
+      - name: Delete old rolling release and tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest_stm32f103_firmware --yes --cleanup-tag || true
+
       - name: Release Latest Firmware
         uses: softprops/action-gh-release@v3
         with:
