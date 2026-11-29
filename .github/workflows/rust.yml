@@ -1,0 +1,48 @@
+name: STM32F103 Firmware Build
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: thumbv7m-none-eabi
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Rust Toolchain & Target einrichten
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          target: ${{ env.TARGET }}
+          components: llvm-tools, rustfmt, clippy
+
+      - name: cargo-binutils installieren
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-binutils
+
+      - name: Check Formating
+        run: cargo fmt --check
+
+      - name: Clippy ausführen
+        run: cargo clippy --target ${{ env.TARGET }} -- -D warnings
+
+      - name: Speicherverbrauch prüfen
+        run: cargo size --release --target ${{ env.TARGET }}
+
+      - name: firmware.bin erzeugen
+        run: cargo objcopy --release --target ${{ env.TARGET }} -- -O binary firmware.bin
+
+      - name: firmware.bin als Artifact hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: stm32f103-firmware
+          path: firmware.bin
