@@ -14,6 +14,7 @@
       overlays = [ fenix.overlays.default ];
     };
     gitVersion = self.shortRev or self.dirtyShortRev or "unknown";
+
     toolchain = with fenix.packages.${system}; combine [
       complete.toolchain # contains rustc, cargo, clippy, rustfmt, rust-src, llvm-tools
       targets.thumbv7em-none-eabihf.latest.rust-std
@@ -27,18 +28,53 @@
         doCheck = false;
       });
     gstPluginPaths = pkgs.lib.makeSearchPathOutput "lib" "/lib/gstreamer-1.0" (
-    with pkgs;
-    [
-      gst_all_1.gstreamer
-      gst_all_1.gst-plugins-base
-      gst_all_1.gst-plugins-good
-      gst_all_1.gst-plugins-ugly
-      gst_all_1.gst-plugins-bad
-#      gst_all_1.gst-plugins-rs
-      gst_webrtc
-      libnice
-    ]
-  );
+      with pkgs;
+      [
+        gst_all_1.gstreamer
+        gst_all_1.gst-plugins-base
+        gst_all_1.gst-plugins-good
+        gst_all_1.gst-plugins-ugly
+        gst_all_1.gst-plugins-bad
+  #      gst_all_1.gst-plugins-rs
+        gst_webrtc
+        libnice
+      ]
+    );
+
+  stm32f103_firmware = pkgs.rustPlatform.buildRustPackage rec {
+    pname = "rig_to_usb_stm32f103";
+    version = "0.0.0";
+    src = ./.;
+
+    GIT_VERSION = gitVersion;
+
+    doCheck = false;
+
+    cargoLock = {
+      lockFile = ./Cargo.lock;
+      outputHashes = {
+      };
+    };
+
+    buildPhase = ''
+      runHook preBuild
+      cargo-objcopy -p rig_to_usb --bin hid_raw --features=stm32f103 --target=thumbv7m-none-eabi --profile release -- -O binary stm32f103.bin
+      cargo-objcopy -p rig_to_usb --bin hid_raw --features=stm32f103 --target=thumbv7m-none-eabi --profile release -- -O ihex stm32f103.hex
+    '';
+
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out/bin
+      cp stm32f103.bin $out/bin/stm32f103.bin
+      cp stm32f103.hex $out/bin/stm32f103.hex
+      runHook postInstall
+    '';
+
+    nativeBuildInputs = with pkgs; [
+      toolchain
+      cargo-binutils
+    ];
+  };
 
   utils = pkgs.rustPlatform.buildRustPackage rec {
     pname = "rig_to_usb_utils";
@@ -65,8 +101,6 @@
       "--target" pkgs.stdenv.hostPlatform.config
     ];
     nativeBuildInputs = [ pkgs.pkg-config ];
-    buildInputs = [
-    ];
   };
 
   remoteAdapter = pkgs.rustPlatform.buildRustPackage rec {
@@ -164,14 +198,17 @@
         echo "Rust-Version: $(rustc --version)"
       '';
     };
+
     packages.x86_64-linux.default = pkgs.symlinkJoin {
       name = "rig_to_usb_full";
       paths = [
         utils
         remoteAdapter
+        stm32f103_firmware
       ];
     };
     packages.x86_64-linux.utils = utils;
     packages.x86_64-linux.remoteAdapter = remoteAdapter;
+    packages.x86_64-linux.stm32f103_firmware = stm32f103_firmware;
   };
 }
