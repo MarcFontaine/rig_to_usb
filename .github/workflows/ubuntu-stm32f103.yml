@@ -6,9 +6,6 @@ on:
   pull_request:
     branches: [ "main" ]
 
-permissions:
-  contents: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -51,15 +48,3 @@ jobs:
             stm32f103.bin
             stm32f103.hex
           if-no-files-found: error
-
-      - name: Publish Latest Firmware
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest_stm32f103_firmware
-          name: Latest Firmware Build
-          body: "Latest STM32F103 firmware (${{ github.sha }})."
-          files: |
-            stm32f103.bin
-            stm32f103.hex
-          fail_on_unmatched_files: true
-          prerelease: true
