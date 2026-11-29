@@ -13,6 +13,7 @@
       inherit system;
       overlays = [ fenix.overlays.default ];
     };
+    gitVersion = self.shortRev or self.dirtyShortRev or "unknown";
     toolchain = with fenix.packages.${system}; combine [
       complete.toolchain # contains rustc, cargo, clippy, rustfmt, rust-src, llvm-tools
       targets.thumbv7em-none-eabihf.latest.rust-std
@@ -44,6 +45,8 @@
     version = "0.0.0";
     src = ./.;
 
+    GIT_VERSION = gitVersion;
+
     cargoLock = {
       lockFile = ./Cargo.lock;
       outputHashes = {
@@ -70,6 +73,8 @@
       pname = "rig_to_usb_remote";
       version = "0.0.0";
       src = ./.;
+
+      GIT_VERSION = gitVersion;
 
       cargoLock = {
         lockFile = ./Cargo.lock;
@@ -159,7 +164,13 @@
         echo "Rust-Version: $(rustc --version)"
       '';
     };
-    packages.x86_64-linux.default = utils;
+    packages.x86_64-linux.default = pkgs.symlinkJoin {
+      name = "rig_to_usb_full";
+      paths = [
+        utils
+        remoteAdapter
+      ];
+    };
     packages.x86_64-linux.utils = utils;
     packages.x86_64-linux.remoteAdapter = remoteAdapter;
   };

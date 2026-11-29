@@ -14,17 +14,12 @@ use std::sync::Arc;
 use std::thread;
 
 use clap::{ArgAction, Parser};
-use git_version::git_version;
 
 use rig_to_usb_logic::cmd::Cmd;
 use rig_to_usb_logic::hid_report::HIDReport;
+use rig_to_usb_logic::version::VERSION;
 
 const HID_REPORT_SIZE: usize = 64;
-
-const VERSION: &str = git_version!(
-    prefix = concat!(env!("CARGO_PKG_VERSION"), " ("),
-    suffix = ")"
-);
 
 /// Create a pty from a rigToUSB HID device
 #[derive(Parser)]

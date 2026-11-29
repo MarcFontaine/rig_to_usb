@@ -55,3 +55,4 @@ pub mod cmd;
 pub mod hid_report;
 pub mod morse;
 pub mod test;
+pub mod version;

@@ -1000,7 +1000,6 @@ dependencies = [
  "fdcan",
  "fixed",
  "fugit 0.4.0",
- "git-version",
  "log",
  "minicbor",
  "nb 1.1.0",
@@ -1027,7 +1026,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "defmt 0.3.100",
- "git-version",
  "gstreamer",
  "gstreamer-webrtc",
  "minicbor",
@@ -1043,6 +1041,7 @@ name = "rig_to_usb_logic"
 version = "0.1.0"
 dependencies = [
  "defmt 0.3.100",
+ "git-version",
  "minicbor",
  "ringbuffer",
  "serde",
