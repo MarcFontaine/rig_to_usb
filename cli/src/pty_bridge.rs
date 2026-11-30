@@ -1,6 +1,7 @@
 use nix::pty::{OpenptyResult, openpty};
 use nix::sys::termios::{BaudRate, SetArg, cfsetspeed, tcgetattr, tcsetattr};
 use nix::unistd::ttyname;
+use std::fmt::Write as _;
 use std::fs;
 use std::fs::File;
 use std::fs::OpenOptions;
@@ -12,6 +13,7 @@ use std::os::unix::prelude::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{ArgAction, Parser};
 
@@ -21,7 +23,6 @@ use rig_to_usb_logic::version::VERSION;
 
 const HID_REPORT_SIZE: usize = 64;
 
-/// Create a pty from a rigToUSB HID device
 #[derive(Parser)]
 #[command(
     name = env!("CARGO_BIN_NAME"),
@@ -50,14 +51,11 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let hid_reader = Arc::new(hid_file);
     let hid_writer = hid_reader.clone();
 
-    let hid_to_pty_thread = thread::spawn(move || hid_to_pty(hid_reader, pty_writer));
+    let hid_to_pty_thread = thread::spawn(move || hid_to_pty(hid_reader, pty_writer, args.debug));
     let pty_to_hid_thread = thread::spawn(move || pty_to_hid(pty_reader, hid_writer, args.debug));
     hid_to_pty_thread.join().unwrap()?;
     pty_to_hid_thread.join().unwrap()?;
     Ok(())
-
-    /*
-     */
 }
 
 fn create_ptty(generic_path: PathBuf) -> Result<(File, OwnedFd), io::Error> {
@@ -102,7 +100,6 @@ fn create_ptty(generic_path: PathBuf) -> Result<(File, OwnedFd), io::Error> {
 
     // 7. Transition ownership directly into normal Rust I/O files
     let master_file = File::from(master);
-    println!("PTY Master successfully bound. Listening for incoming bytes...");
     Ok((master_file, slave))
 }
 
@@ -114,6 +111,7 @@ fn open_hid_device(hid_path: PathBuf) -> Result<File, io::Error> {
 fn hid_to_pty(
     hid_reader: Arc<File>,
     pty_writer: Arc<File>,
+    debug_level: u8,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut hid_in = hid_reader.as_ref();
     let mut pty_out = pty_writer.as_ref();
@@ -130,6 +128,9 @@ fn hid_to_pty(
                 };
                 if let Some(msg) = hid_report.cat_rx_msg {
                     pty_out.write_all(msg)?;
+                    if (debug_level > 0) {
+                        println!("hid in: {}: {}", format_readable(msg), to_hex(msg));
+                    }
                 };
                 let _ = pty_out.flush();
             }
@@ -158,8 +159,19 @@ fn pty_to_hid(
             }
             Ok(bytes_read) => {
                 if debug_level > 0 {
-                    println!("Received: {:?}", &buffer[..bytes_read]);
+                    let ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap()
+                        .as_millis();
+                    let b = &buffer[..bytes_read];
+                    let msg = match debug_level {
+                        1 => format_readable(b),
+                        2 => format!("{} : {}", ms, format_readable(b)),
+                        _ => format!("{} : {} : {}", ms, format_readable(b), to_hex(b)),
+                    };
+                    println!("pty in: {}", msg);
                 }
+
                 let cmd = Cmd::SendCat {
                     bytes: &buffer[..bytes_read],
                 };
@@ -201,6 +213,29 @@ fn validate_hid_device(s: &str) -> Result<PathBuf, String> {
         .map_err(|e| format!("'{} : Permissions denied : {}", s, e))?;
 
     Ok(path)
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(2 + bytes.len() * 2);
+    hex.push_str("0x");
+    for b in bytes {
+        write!(hex, "{:02x}", b).unwrap();
+    }
+    hex
+}
+
+fn format_readable(bytes: &[u8]) -> String {
+    let cleaned: String = bytes
+        .iter()
+        .map(|&b| {
+            if b.is_ascii_graphic() || b == b' ' {
+                b as char
+            } else {
+                '.'
+            }
+        })
+        .collect();
+    cleaned
 }
 
 #[cfg(test)]

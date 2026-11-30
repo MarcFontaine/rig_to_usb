@@ -40,19 +40,13 @@ impl Iterator for PollingReceiver {
 
     fn next(&mut self) -> Option<Self::Item> {
         let remaining_bytes = self.rx_dma.channel.get_ndtr() as usize;
-        if remaining_bytes == 0 {
+        if remaining_bytes == 0 || self.last_read_index == remaining_bytes - 1 {
             unsafe {
                 let usart1 = &*pac::USART1::ptr();
-                let _sr = usart1.sr().read();
-                let _dr = usart1.dr().read();
-            }
-            return None; // should return an error
-        }
-        if self.last_read_index == remaining_bytes - 1 {
-            unsafe {
-                let usart1 = &*pac::USART1::ptr();
-                let _sr = usart1.sr().read();
-                let _dr = usart1.dr().read();
+                let sr = usart1.sr().read();
+                if sr.ore().bit_is_set() || sr.fe().bit_is_set() || sr.ne().bit_is_set() {
+                    let _ = usart1.dr().read();
+                }
             }
             return None;
         }
