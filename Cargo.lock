@@ -1043,6 +1043,7 @@ dependencies = [
  "defmt 0.3.100",
  "git-version",
  "minicbor",
+ "nix",
  "ringbuffer",
  "serde",
  "serde_json",

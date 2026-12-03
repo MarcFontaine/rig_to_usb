@@ -52,7 +52,11 @@ macro_rules! print {
 }
 
 pub mod cmd;
+#[cfg(feature = "std-json")]
+pub mod hid_device;
 pub mod hid_report;
 pub mod morse;
+#[cfg(feature = "std-json")]
+pub mod pty;
 pub mod test;
 pub mod version;

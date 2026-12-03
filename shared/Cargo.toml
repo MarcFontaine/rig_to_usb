@@ -6,10 +6,11 @@ edition = "2024"
 [features]
 default = []
 defmt = ["dep:defmt"]
-std-json = ["dep:serde", "dep:serde_json", "minicbor/alloc" ]
+std-json = ["dep:serde", "dep:serde_json", "minicbor/alloc", "dep:nix" ]
 
 [dependencies]
 git-version = { version = "0.3.9" }
+nix = { version = "0.31.1", features = [ "fs", "term"], default-features = false, optional = true }
 minicbor = { version = "2.2", features = ["derive"] }
 defmt = { version = "0.3", optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true}
