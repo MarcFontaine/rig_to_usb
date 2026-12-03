@@ -1,13 +1,44 @@
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use std::env;
+use std::fs::File;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use clap::{ArgAction, Parser};
+
+use rig_to_usb_logic::hid_device::{open_hid_device, validate_hid_device};
+use rig_to_usb_logic::version::VERSION;
+
+#[derive(Parser)]
+#[command(
+    name = env!("CARGO_BIN_NAME"),
+    version = VERSION,
+    about
+)]
+
+struct Args {
+    /// HID device path
+    #[arg(long, default_value = "/dev/hidraw_RigToUSB", value_parser = validate_hid_device)]
+    hid: PathBuf,
+    /// Debug-Level (-d, -dd, -ddd)
+    #[arg(short, long, action = ArgAction::Count)]
+    debug: u8,
+    #[arg(short, long)]
+    pipeline_str: String,
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = env::args().collect();
+    let args = Args::parse();
+
+    let hid_file = open_hid_device(args.hid)?;
+    let hid_reader = Arc::new(hid_file);
+    let hid_writer = hid_reader.clone();
+
     gst::init()?;
 
-    let pipeline_str = &args[1];
-    let pipeline = gst::parse::launch(pipeline_str)?
+    let pipeline = gst::parse::launch(&args.pipeline_str)?
         .dynamic_cast::<gst::Pipeline>()
         .map_err(|_| "Failed to cast parsed element to a Pipeline")?;
 
@@ -18,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let webrtc = pipeline
         .by_name("webrtc")
         .expect("Element webrtc not found");
-    setup_webrtcsink(&webrtc);
+    setup_webrtcsink(&webrtc, hid_writer);
 
     for msg in bus.iter_timed(gst::ClockTime::NONE) {
         use gst::MessageView;
@@ -45,7 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn setup_webrtcsink(webrtcsink: &gst::Element) {
+fn setup_webrtcsink(webrtcsink: &gst::Element, hid_writer: Arc<File>) {
     webrtcsink.connect("consumer-added", false, move |args| {
         // The signal arguments provide: [webrtcsink, peer_id, webrtcbin]
         let peer_id: String = args[1].get().unwrap();
@@ -71,6 +102,30 @@ fn setup_webrtcsink(webrtcsink: &gst::Element) {
             "Successfully created data channel: {}",
             channel.label().as_deref().unwrap_or("unknown")
         );
+
+        let value = hid_writer.clone();
+        let webrtcbin_weak = webrtcbin.downgrade();
+        channel.connect_on_message_data(move |_channel, data| {
+            let mut hid = value.as_ref();
+
+            if let Some(bytes) = data {
+                let slice: &[u8] = bytes.as_ref();
+                println!("Received {} binary bytes", slice.len());
+                let mut hid_packet = [0u8; 65];
+                let len = slice.len().min(64);
+                hid_packet[1..1 + len].copy_from_slice(&slice[..len]);
+                let res = hid.write_all(&hid_packet);
+                if let Some(element) = webrtcbin_weak.upgrade()
+                    && let Err(err) = res
+                {
+                    gst::element_error!(
+                        element,
+                        gst::LibraryError::Failed,
+                        ["HID write errro: {}", err]
+                    );
+                }
+            }
+        });
         channel.connect("on-message-string", false, move |args| {
             let msg: String = args[1].get().unwrap();
             println!("Received message from peer {}: {}", peer_id, msg);

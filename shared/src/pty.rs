@@ -92,9 +92,8 @@ pub fn pty_to_hid(
                 let cmd = Cmd::SendCat {
                     bytes: &buffer[..bytes_read],
                 };
-                let mut hid_packet = [0u8; 65];
                 // Byte 0 MUSS 0 sein für Linux hidraw (wird nicht an das Gerät übertragen)
-                hid_packet[0] = 0x00;
+                let mut hid_packet = [0u8; 65];
 
                 let mut cursor = minicbor::encode::write::Cursor::new(&mut hid_packet[1..]);
                 minicbor::encode(&cmd, &mut cursor)?;
