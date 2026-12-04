@@ -1,3 +1,4 @@
+use nix::sys::stat::{Mode, fchmod};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
@@ -19,7 +20,7 @@ struct Args {
     #[arg(long, default_value = "/dev/hidraw_RigToUSB", value_parser = validate_hid_device)]
     hid: PathBuf,
     /// generic pty device path (symlink)
-    #[arg(long, default_value = "/tmp/xk852_serial")]
+    #[arg(long, default_value = "xk852_serial")]
     pty: PathBuf,
     /// Debug-Level (-d, -dd, -ddd)
     #[arg(short, long, action = ArgAction::Count)]
@@ -28,7 +29,8 @@ struct Args {
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
-    let (pty, mut _slave) = create_pty(args.pty)?;
+    let (pty, slave) = create_pty(args.pty)?;
+    fchmod(&slave, Mode::from_bits_truncate(0o660))?;
     let pty_reader = Arc::new(pty);
     let pty_writer = pty_reader.clone();
 
