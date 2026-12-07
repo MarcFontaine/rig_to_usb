@@ -108,7 +108,7 @@
       version = "0.0.0";
       src = ./.;
 
-      GIT_VERSION = gitVersion;
+      GIT_VERSION = "flake-${gitVersion}";
 
       cargoLock = {
         lockFile = ./Cargo.lock;
