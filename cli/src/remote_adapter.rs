@@ -1,5 +1,8 @@
+use crate::gst::glib;
 use gstreamer as gst;
 use gstreamer::prelude::*;
+use gstreamer_webrtc::WebRTCDataChannel;
+
 use std::env;
 use std::fs::File;
 use std::io::Write;
@@ -25,6 +28,7 @@ struct Args {
     /// Debug-Level (-d, -dd, -ddd)
     #[arg(short, long, action = ArgAction::Count)]
     debug: u8,
+    /// gstreamer Pipeline
     #[arg(short, long)]
     pipeline_str: String,
 }
@@ -78,59 +82,71 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn setup_webrtcsink(webrtcsink: &gst::Element, hid_writer: Arc<File>) {
     webrtcsink.connect("consumer-added", false, move |args| {
-        // The signal arguments provide: [webrtcsink, peer_id, webrtcbin]
-        let peer_id: String = args[1].get().unwrap();
-        let webrtcbin: gst::Element = args[2].get().unwrap();
+        consumer_added(&hid_writer, args)
+    });
+}
 
-        println!("New consumer added with Peer ID: {}", peer_id);
+fn consumer_added(hid_writer: &Arc<File>, args: &[glib::Value]) -> Option<glib::Value> {
+    // The signal arguments provide: [webrtcsink, peer_id, webrtcbin]
+    let peer_id: String = args[1].get().unwrap();
+    let webrtcbin: gst::Element = args[2].get().unwrap();
 
-        // 2. Emit 'create-data-channel' on the underlying webrtcbin
-        // Parameters: (channel-label, options-dict)
+    println!("New consumer added with Peer ID: {}", peer_id);
 
-        let options = gst::Structure::builder("application/data-channel")
-            .field("ordered", true)
-            .field("max-retransmits", 0)
-            .field("max-packet-lifetime", -1)
-            .field("protocol", "mein-custom-protokoll")
-            .build();
+    // 2. Emit 'create-data-channel' on the underlying webrtcbin
+    // Parameters: (channel-label, options-dict)
 
-        let channel = webrtcbin.emit_by_name::<gstreamer_webrtc::WebRTCDataChannel>(
-            "create-data-channel",
-            &[&"remote-qth", &options],
-        );
-        println!(
-            "Successfully created data channel: {}",
-            channel.label().as_deref().unwrap_or("unknown")
-        );
+    let options = gst::Structure::builder("application/data-channel")
+        .field("ordered", true)
+        .field("max-retransmits", 0)
+        .field("max-packet-lifetime", -1)
+        .field("protocol", "my-custom-protocol")
+        .build();
 
-        let value = hid_writer.clone();
-        let webrtcbin_weak = webrtcbin.downgrade();
-        channel.connect_on_message_data(move |_channel, data| {
-            let mut hid = value.as_ref();
+    let channel = webrtcbin.emit_by_name::<gstreamer_webrtc::WebRTCDataChannel>(
+        "create-data-channel",
+        &[&"remote-qth", &options],
+    );
+    println!(
+        "Successfully created data channel: {}",
+        channel.label().as_deref().unwrap_or("unknown")
+    );
 
-            if let Some(bytes) = data {
-                let slice: &[u8] = bytes.as_ref();
-                println!("Received {} binary bytes", slice.len());
-                let mut hid_packet = [0u8; 65];
-                let len = slice.len().min(64);
-                hid_packet[1..1 + len].copy_from_slice(&slice[..len]);
-                let res = hid.write_all(&hid_packet);
-                if let Some(element) = webrtcbin_weak.upgrade()
-                    && let Err(err) = res
-                {
-                    gst::element_error!(
-                        element,
-                        gst::LibraryError::Failed,
-                        ["HID write errro: {}", err]
-                    );
-                }
-            }
-        });
-        channel.connect("on-message-string", false, move |args| {
-            let msg: String = args[1].get().unwrap();
-            println!("Received message from peer {}: {}", peer_id, msg);
-            None
-        });
+    let value = hid_writer.clone();
+    channel.connect_on_message_data(move |channel, data| {
+        on_message_data(&value, webrtcbin.downgrade(), channel, data);
+    });
+    channel.connect("on-message-string", false, move |args| {
+        let msg: String = args[1].get().unwrap();
+        println!("Received message from peer {}: {}", peer_id, msg);
         None
     });
+    None
+}
+
+fn on_message_data(
+    hid_writer: &Arc<File>,
+    webrtcbin_weak: glib::WeakRef<gst::Element>,
+    _channel: &WebRTCDataChannel,
+    data: Option<&glib::Bytes>,
+) -> () {
+    let mut hid = hid_writer.as_ref();
+
+    if let Some(bytes) = data {
+        let slice: &[u8] = bytes.as_ref();
+        let mut hid_packet = [0u8; 65];
+        let len = slice.len().min(64);
+        hid_packet[1..1 + len].copy_from_slice(&slice[..len]);
+        println!("To HID: {:?}", hid_packet);
+        let res = hid.write_all(&hid_packet);
+        if let Some(element) = webrtcbin_weak.upgrade()
+            && let Err(err) = res
+        {
+            gst::element_error!(
+                element,
+                gst::LibraryError::Failed,
+                ["HID write errro: {}", err]
+            );
+        }
+    }
 }
