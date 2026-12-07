@@ -41,6 +41,11 @@ pub fn run_cmd(board: &mut Board, mut tasks: Tasks, cmd: Cmd, clock: u64) -> Tas
             board.radio_on();
             tasks.radio_off = schedule_timeout(clock, time);
         }
+        RadioKeepOn { time } => {
+            if tasks.radio_off.enabled {
+                tasks.radio_off = schedule_timeout(clock, time);
+            }
+        }
         RadioOff => {
             board.radio_off();
         }
