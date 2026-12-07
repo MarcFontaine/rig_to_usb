@@ -27,8 +27,8 @@ pub fn hid_to_pty(
     loop {
         match hid_in.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => {
-                let mut decoder = minicbor::Decoder::new(&buf[..n]);
+            Ok(64) => {
+                let mut decoder = minicbor::Decoder::new(&buf);
                 let hid_report = decoder.decode::<HIDReport>()?;
                 if let Some(skipped) = hid_report.cat_rx_skipped {
                     pty_out.write_all(skipped)?;
@@ -40,6 +40,9 @@ pub fn hid_to_pty(
                     }
                 };
                 let _ = pty_out.flush();
+            }
+            Ok(n) => {
+                eprintln!("[Error] Reading from HID less than 64 bytes : {}", n);
             }
             Err(e) => {
                 eprintln!("[Error] Reading from HID: {}", e);

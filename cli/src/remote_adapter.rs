@@ -1,18 +1,21 @@
+use crate::glib::Bytes;
 use crate::gst::glib;
 use gstreamer as gst;
 use gstreamer::prelude::*;
-use gstreamer_webrtc::WebRTCDataChannel;
-
+use gstreamer_webrtc::{WebRTCDataChannel, WebRTCDataChannelState};
 use std::env;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use clap::{ArgAction, Parser};
 
 use rig_to_usb_logic::hid_device::{open_hid_device, validate_hid_device};
 use rig_to_usb_logic::version::VERSION;
+
+type CatChannels = Arc<std::sync::Mutex<Vec<WebRTCDataChannel>>>;
 
 #[derive(Parser)]
 #[command(
@@ -40,6 +43,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let hid_reader = Arc::new(hid_file);
     let hid_writer = hid_reader.clone();
 
+    let cat_receivers: CatChannels = Arc::new(Mutex::new(Vec::new()));
+
     gst::init()?;
 
     let pipeline = gst::parse::launch(&args.pipeline_str)?
@@ -53,7 +58,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let webrtc = pipeline
         .by_name("webrtc")
         .expect("Element webrtc not found");
-    setup_webrtcsink(&webrtc, hid_writer);
+
+    let cat_receivers_gst = cat_receivers.clone();
+    setup_webrtcsink(&webrtc, hid_writer, cat_receivers_gst);
+
+    let bus_for_hid = bus.clone();
+    let _hid_handle = thread::spawn(move || {
+        let res = hid_to_channels(hid_reader, &cat_receivers, args.debug);
+
+        if let Err(ref e) = res {
+            let msg = gst::message::Error::new(
+                gst::LibraryError::Failed,
+                &format!("HID-Reader-Thread terminated: {}", e),
+            );
+            let _ = bus_for_hid.post(msg);
+        }
+
+        res
+    });
 
     for msg in bus.iter_timed(gst::ClockTime::NONE) {
         use gst::MessageView;
@@ -80,13 +102,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn setup_webrtcsink(webrtcsink: &gst::Element, hid_writer: Arc<File>) {
+fn setup_webrtcsink(webrtcsink: &gst::Element, hid_writer: Arc<File>, cat_receivers: CatChannels) {
     webrtcsink.connect("consumer-added", false, move |args| {
-        consumer_added(&hid_writer, args)
+        consumer_added(&hid_writer, &cat_receivers, args)
     });
 }
 
-fn consumer_added(hid_writer: &Arc<File>, args: &[glib::Value]) -> Option<glib::Value> {
+fn consumer_added(
+    hid_writer: &Arc<File>,
+    cat_receivers: &CatChannels,
+    args: &[glib::Value],
+) -> Option<glib::Value> {
     // The signal arguments provide: [webrtcsink, peer_id, webrtcbin]
     let peer_id: String = args[1].get().unwrap();
     let webrtcbin: gst::Element = args[2].get().unwrap();
@@ -116,10 +142,9 @@ fn consumer_added(hid_writer: &Arc<File>, args: &[glib::Value]) -> Option<glib::
     channel.connect_on_message_data(move |channel, data| {
         on_message_data(&value, webrtcbin.downgrade(), channel, data);
     });
-    channel.connect("on-message-string", false, move |args| {
-        let msg: String = args[1].get().unwrap();
-        println!("Received message from peer {}: {}", peer_id, msg);
-        None
+    let channels_on_open = cat_receivers.clone();
+    channel.connect_on_open(move |open_dc| {
+        channels_on_open.lock().unwrap().push(open_dc.clone());
     });
     None
 }
@@ -137,7 +162,6 @@ fn on_message_data(
         let mut hid_packet = [0u8; 65];
         let len = slice.len().min(64);
         hid_packet[1..1 + len].copy_from_slice(&slice[..len]);
-        println!("To HID: {:?}", hid_packet);
         let res = hid.write_all(&hid_packet);
         if let Some(element) = webrtcbin_weak.upgrade()
             && let Err(err) = res
@@ -149,4 +173,44 @@ fn on_message_data(
             );
         }
     }
+}
+
+fn write_to_channels(channels: &CatChannels, msg: &Bytes) {
+    let mut list = channels.lock().unwrap();
+    list.retain(|dc| {
+        if dc.ready_state() != WebRTCDataChannelState::Open {
+            return false;
+        }
+        if dc.buffered_amount() > 10 * 64 {
+            return true;
+        }
+        dc.send_data_full(Some(msg)).is_ok()
+    });
+}
+
+pub fn hid_to_channels(
+    hid_reader: Arc<File>,
+    channels: &CatChannels,
+    _debug_level: u8,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut hid_in = hid_reader.as_ref();
+    const HID_REPORT_SIZE: usize = 64;
+    let mut buf = [0u8; HID_REPORT_SIZE];
+
+    loop {
+        match hid_in.read(&mut buf) {
+            Ok(0) => break,
+            Ok(64) => {
+                write_to_channels(&channels, &glib::Bytes::from(&buf));
+            }
+            Ok(n) => {
+                eprintln!("[Error] Reading from HID less than 64 bytes : {}", n);
+            }
+            Err(e) => {
+                eprintln!("[Error] Reading from HID: {}", e);
+                break;
+            }
+        }
+    }
+    Ok(())
 }
