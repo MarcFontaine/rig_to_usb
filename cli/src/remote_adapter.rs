@@ -106,6 +106,11 @@ fn setup_webrtcsink(webrtcsink: &gst::Element, hid_writer: Arc<File>, cat_receiv
     webrtcsink.connect("consumer-added", false, move |args| {
         consumer_added(&hid_writer, &cat_receivers, args)
     });
+    webrtcsink.connect("consumer-removed", false, move |args| {
+        let peer_id: String = args[1].get().unwrap();
+        println!("Consumer removed: Peer ID: {}", peer_id);
+        None
+    });
 }
 
 fn consumer_added(
@@ -134,7 +139,8 @@ fn consumer_added(
         &[&"remote-qth", &options],
     );
     println!(
-        "Successfully created data channel: {}",
+        "Created data channel: {}: {}",
+        peer_id,
         channel.label().as_deref().unwrap_or("unknown")
     );
 
@@ -145,6 +151,13 @@ fn consumer_added(
     let channels_on_open = cat_receivers.clone();
     channel.connect_on_open(move |open_dc| {
         channels_on_open.lock().unwrap().push(open_dc.clone());
+    });
+    let channels_on_close = cat_receivers.clone();
+    let id_close = peer_id.clone();
+    channel.connect_on_close(move |closed_dc| {
+        println!("Closed data channel for peer: {}", id_close);
+        let mut list = channels_on_close.lock().unwrap();
+        list.retain(|dc| dc != closed_dc);
     });
     None
 }
