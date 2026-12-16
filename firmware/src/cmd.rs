@@ -1,5 +1,6 @@
 use crate::board::Board;
 use crate::bootloader::jump_to_bootloader;
+use crate::stm32f103_stop::stop;
 use crate::tasks::{TIME_OUT_DISABLED, Tasks, schedule_timeout};
 use cortex_m::peripheral::SCB;
 use defmt_rtt as _;
@@ -28,6 +29,9 @@ pub fn run_cmd(board: &mut Board, mut tasks: Tasks, cmd: Cmd, clock: u64) -> Tas
         Reset => SCB::sys_reset(),
         StartBootLoader => {
             jump_to_bootloader();
+        }
+        StopMCU => {
+            stop();
         }
         LED { value } => {
             board.led_set(value);

@@ -9,6 +9,8 @@ pub mod hid_push;
 pub mod init;
 pub mod main_loop;
 pub mod poll_usb;
+#[cfg(feature = "stm32f103")]
+pub mod stm32f103_stop;
 pub mod tasks;
 pub mod test;
 pub mod uart_iterator;

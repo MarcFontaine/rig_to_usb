@@ -67,4 +67,6 @@ pub enum Cmd<'a> {
         #[n(0)]
         time: u32,
     },
+    #[n(15)]
+    StopMCU,
 }
