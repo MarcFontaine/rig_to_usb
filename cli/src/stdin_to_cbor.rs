@@ -1,34 +1,55 @@
-use rig_to_usb_logic::cmd::Cmd;
+use rig_to_usb_logic::cmd::{Cmd, EXAMPLE_CMDS};
+use std::io::{self, Write};
 
-fn main() {
+use clap::{ArgAction, Parser};
+
+use rig_to_usb_logic::version::VERSION;
+
+#[derive(Parser)]
+#[command(
+    name = env!("CARGO_BIN_NAME"),
+    version = VERSION,
+    about
+)]
+
+struct Args {
+    /// Debug-Level (-d, -dd, -ddd)
+    #[arg(short, long, action = ArgAction::Count)]
+    debug: u8,
+    /// Show Examples
+    #[arg(short, long)]
+    examples: bool,
+    /// Command as JSON
+    #[arg(short, long)]
+    json: Option<String>,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = Args::parse();
+    if args.examples {
+        for cmd in EXAMPLE_CMDS {
+            println!("{}", serde_json::to_string(cmd)?);
+        }
+        return Ok(());
+    }
     let mut input = String::new();
-
-    match std::io::stdin().read_line(&mut input) {
-        Ok(_size) => match serde_json::from_str::<Cmd>(input.trim()) {
-            Ok(cmd) => {
-                eprintln!("Parse OK: {:?}", cmd);
-                match minicbor::to_vec(&cmd) {
-                    Ok(encoded_bytes) => {
-                        eprintln!("CBOR len: {} Bytes", encoded_bytes.len());
-
-                        use std::io::{self, Write};
-                        let _ = io::stdout().write_all(&encoded_bytes);
-                        let _ = io::stdout().flush();
-                        std::process::exit(0);
-                    }
-                    Err(err) => {
-                        eprintln!("CBOR Error: {}", err);
-                    }
-                }
-            }
-            Err(err) => {
-                eprintln!("Parse Error: {}", err);
-                std::process::exit(1);
-            }
-        },
-        Err(err) => {
-            eprintln!("Error reading from stdin: {}", err);
-            std::process::exit(1);
+    match args.json {
+        Some(str) => {
+            input = str;
+        }
+        None => {
+            let size = std::io::stdin().read_line(&mut input)?;
+            if args.debug > 1 {
+                eprintln!("Read from stdin: '{}' length:{}", input, size);
+            };
         }
     }
+    let cmd = serde_json::from_str::<Cmd>(input.trim())?;
+    let encoded_bytes = minicbor::to_vec(&cmd)?;
+    if args.debug > 0 {
+        eprintln!("CBOR len: {} Bytes", encoded_bytes.len());
+    };
+    let _ = io::stdout().write_all(&encoded_bytes);
+    let _ = io::stdout().flush();
+    Ok(())
 }
